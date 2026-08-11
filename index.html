@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>家事分担ルーレット</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0f0a1a; }
+  canvas { display: block; }
+  input[type=range] { accent-color: #f472b6; }
+</style>
+</head>
+<body class="min-h-screen text-white flex flex-col items-center p-4">
+<h1 class="text-2xl font-bold mb-1 text-pink-400">家事分担ルーレット</h1>
+<p class="text-gray-400 text-sm mb-4">担当者と家事を設定してスピン！</p>
+
+<div class="w-full max-w-2xl flex gap-4 mb-4 flex-wrap">
+  <div class="flex-1 min-w-48">
+    <h3 class="font-semibold text-pink-300 mb-1 text-sm">担当者リスト</h3>
+    <div id="people-list" class="flex flex-col gap-1 mb-2"></div>
+    <div class="flex gap-1">
+      <input id="new-person" type="text" placeholder="名前を入力" maxlength="10"
+        class="flex-1 px-2 py-1 rounded bg-gray-800 border border-gray-600 text-sm focus:outline-none focus:border-pink-500"
+        aria-label="新しい担当者の名前">
+      <button id="add-person" aria-label="担当者を追加" class="px-2 py-1 rounded bg-pink-700 hover:bg-pink-600 text-sm transition">追加</button>
+    </div>
+  </div>
+  <div class="flex-1 min-w-48">
+    <h3 class="font-semibold text-pink-300 mb-1 text-sm">家事タスクリスト</h3>
+    <div id="tasks-list" class="flex flex-col gap-1 mb-2"></div>
+    <div class="flex gap-1">
+      <input id="new-task" type="text" placeholder="家事を入力" maxlength="12"
+        class="flex-1 px-2 py-1 rounded bg-gray-800 border border-gray-600 text-sm focus:outline-none focus:border-pink-500"
+        aria-label="新しい家事タスク">
+      <button id="add-task" aria-label="家事タスクを追加" class="px-2 py-1 rounded bg-pink-700 hover:bg-pink-600 text-sm transition">追加</button>
+    </div>
+  </div>
+</div>
+
+<div class="flex gap-4 mb-4 items-start flex-wrap justify-center">
+  <div class="flex flex-col items-center">
+    <p class="text-gray-400 text-xs mb-1">担当者ルーレット</p>
+    <div class="relative">
+      <canvas id="wheel-person" width="260" height="260" class="rounded-full shadow-2xl" style="border:3px solid #f472b6;"></canvas>
+      <div class="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1 text-2xl" style="text-shadow:0 0 6px #f472b6">▼</div>
+    </div>
+  </div>
+  <div class="flex flex-col items-center">
+    <p class="text-gray-400 text-xs mb-1">家事ルーレット</p>
+    <div class="relative">
+      <canvas id="wheel-task" width="260" height="260" class="rounded-full shadow-2xl" style="border:3px solid #818cf8;"></canvas>
+      <div class="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1 text-2xl" style="text-shadow:0 0 6px #818cf8">▼</div>
+    </div>
+  </div>
+</div>
+
+<button id="btn-spin" aria-label="ルーレットをスピン" class="px-8 py-3 rounded-full bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 font-bold text-xl shadow-lg transition mb-4">🎰 スピン！</button>
+
+<div id="result" class="text-xl font-bold text-center mb-4 min-h-8"></div>
+
+<div class="w-full max-w-2xl">
+  <h3 class="font-semibold text-pink-300 mb-2 text-sm">今月の担当履歴</h3>
+  <div id="history" class="bg-gray-900 rounded p-3 text-xs max-h-40 overflow-y-auto"></div>
+  <button id="btn-clear-history" aria-label="履歴をクリア" class="mt-2 px-3 py-1 rounded bg-gray-700 hover:bg-gray-600 text-xs transition">履歴クリア</button>
+</div>
+
+<script>
+const COLORS_P = ['#f472b6','#fb7185','#e879f9','#a855f7','#c084fc'];
+const COLORS_T = ['#818cf8','#60a5fa','#34d399','#a78bfa','#38bdf8','#fb923c','#f87171','#fbbf24'];
+
+let people = JSON.parse(localStorage.getItem('chore-people') || '["A","B","C"]');
+let tasks = JSON.parse(localStorage.getItem('chore-tasks') || '["掃除機","食器洗い","洗濯","ゴミ出し","風呂掃除"]');
+let history = JSON.parse(localStorage.getItem('chore-history') || '[]');
+
+let personAngle = 0, taskAngle = 0;
+let spinning = false;
+
+function save() {
+  localStorage.setItem('chore-people', JSON.stringify(people));
+  localStorage.setItem('chore-tasks', JSON.stringify(tasks));
+  localStorage.setItem('chore-history', JSON.stringify(history));
+}
+
+function drawWheel(canvas, items, colors, currentAngle) {
+  const ctx = canvas.getContext('2d');
+  const cw = canvas.width, ch = canvas.height;
+  const cx = cw/2, cy = ch/2, r = cw/2 - 4;
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.fillStyle = '#1a0a2e';
+  ctx.fillRect(0, 0, cw, ch);
+
+  if (items.length === 0) {
+    ctx.fillStyle = '#6a4a7a';
+    ctx.font = '12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('アイテムなし', cx, cy);
+    return;
+  }
+
+  const slice = (Math.PI * 2) / items.length;
+  items.forEach((item, i) => {
+    const start = currentAngle + i * slice;
+    const end = start + slice;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, start, end);
+    ctx.closePath();
+    ctx.fillStyle = colors[i % colors.length];
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Text
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(start + slice/2);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${Math.min(13, 100/items.length + 6)}px sans-serif`;
+    ctx.shadowColor = '#000';
+    ctx.shadowBlur = 3;
+    ctx.fillText(item, r - 8, 4);
+    ctx.restore();
+  });
+
+  // Center
+  ctx.beginPath();
+  ctx.arc(cx, cy, 16, 0, Math.PI*2);
+  ctx.fillStyle = '#1a0a2e';
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function getSelected(items, currentAngle) {
+  if (items.length === 0) return null;
+  const slice = (Math.PI * 2) / items.length;
+  // The arrow points to top (angle = -PI/2 from center)
+  const norm = ((-Math.PI/2 - currentAngle) % (Math.PI*2) + Math.PI*2) % (Math.PI*2);
+  const idx = Math.floor(norm / slice) % items.length;
+  return items[idx];
+}
+
+function renderAll() {
+  drawWheel(document.getElementById('wheel-person'), people, COLORS_P, personAngle);
+  drawWheel(document.getElementById('wheel-task'), tasks, COLORS_T, taskAngle);
+}
+
+function renderLists() {
+  const pd = document.getElementById('people-list');
+  pd.innerHTML = '';
+  people.forEach((p, i) => {
+    const row = document.createElement('div');
+    row.className = 'flex items-center justify-between bg-gray-800 rounded px-2 py-0.5 text-sm';
+    const span = document.createElement('span');
+    span.textContent = p;
+    const del = document.createElement('button');
+    del.setAttribute('aria-label', `${p}を削除`);
+    del.className = 'text-gray-500 hover:text-red-400 text-xs ml-2';
+    del.textContent = '✕';
+    del.addEventListener('click', () => { people.splice(i, 1); save(); renderLists(); renderAll(); });
+    row.appendChild(span); row.appendChild(del);
+    pd.appendChild(row);
+  });
+
+  const td = document.getElementById('tasks-list');
+  td.innerHTML = '';
+  tasks.forEach((t, i) => {
+    const row = document.createElement('div');
+    row.className = 'flex items-center justify-between bg-gray-800 rounded px-2 py-0.5 text-sm';
+    const span = document.createElement('span');
+    span.textContent = t;
+    const del = document.createElement('button');
+    del.setAttribute('aria-label', `${t}を削除`);
+    del.className = 'text-gray-500 hover:text-red-400 text-xs ml-2';
+    del.textContent = '✕';
+    del.addEventListener('click', () => { tasks.splice(i, 1); save(); renderLists(); renderAll(); });
+    row.appendChild(span); row.appendChild(del);
+    td.appendChild(row);
+  });
+}
+
+function renderHistory() {
+  const div = document.getElementById('history');
+  if (history.length === 0) { div.textContent = '履歴なし'; return; }
+  div.innerHTML = '';
+  const monthGroups = {};
+  history.forEach(h => {
+    const m = h.date.slice(0, 7);
+    if (!monthGroups[m]) monthGroups[m] = [];
+    monthGroups[m].push(h);
+  });
+  Object.keys(monthGroups).sort().reverse().forEach(month => {
+    const h3 = document.createElement('div');
+    h3.className = 'text-pink-300 font-semibold mt-1';
+    h3.textContent = month;
+    div.appendChild(h3);
+    monthGroups[month].forEach(entry => {
+      const row = document.createElement('div');
+      row.className = 'text-gray-300';
+      row.textContent = `${entry.date} ${entry.person} → ${entry.task}`;
+      div.appendChild(row);
+    });
+  });
+}
+
+document.getElementById('add-person').addEventListener('click', () => {
+  const val = document.getElementById('new-person').value.trim();
+  if (!val || people.length >= 8) return;
+  people.push(val);
+  document.getElementById('new-person').value = '';
+  save(); renderLists(); renderAll();
+});
+document.getElementById('new-person').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('add-person').click(); });
+
+document.getElementById('add-task').addEventListener('click', () => {
+  const val = document.getElementById('new-task').value.trim();
+  if (!val || tasks.length >= 10) return;
+  tasks.push(val);
+  document.getElementById('new-task').value = '';
+  save(); renderLists(); renderAll();
+});
+document.getElementById('new-task').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('add-task').click(); });
+
+document.getElementById('btn-clear-history').addEventListener('click', () => {
+  history = []; save(); renderHistory();
+});
+
+document.getElementById('btn-spin').addEventListener('click', () => {
+  if (spinning || people.length === 0 || tasks.length === 0) return;
+  spinning = true;
+  document.getElementById('btn-spin').disabled = true;
+  document.getElementById('result').textContent = '';
+
+  const totalRotP = Math.PI * 2 * (6 + Math.random() * 4) + Math.random() * Math.PI * 2;
+  const totalRotT = Math.PI * 2 * (6 + Math.random() * 4) + Math.random() * Math.PI * 2;
+  const duration = 3000;
+  const startTime = performance.now();
+  const startP = personAngle, startT = taskAngle;
+
+  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function step(now) {
+    const elapsed = now - startTime;
+    const t = Math.min(elapsed / duration, 1);
+    const e = easeOut(t);
+    personAngle = startP + totalRotP * e;
+    taskAngle = startT + totalRotT * e;
+    renderAll();
+    if (t < 1) {
+      requestAnimationFrame(step);
+    } else {
+      spinning = false;
+      document.getElementById('btn-spin').disabled = false;
+      const person = getSelected(people, personAngle);
+      const task = getSelected(tasks, taskAngle);
+      const resultEl = document.getElementById('result');
+      resultEl.textContent = '';
+      resultEl.appendChild(document.createTextNode('🎉 '));
+      const sp1 = document.createElement('span'); sp1.style.color = '#f472b6'; sp1.textContent = person; resultEl.appendChild(sp1);
+      resultEl.appendChild(document.createTextNode(' が '));
+      const sp2 = document.createElement('span'); sp2.style.color = '#818cf8'; sp2.textContent = task; resultEl.appendChild(sp2);
+      resultEl.appendChild(document.createTextNode(' 担当！'));
+      const today = new Date().toISOString().slice(0, 10);
+      history.unshift({ date: today, person, task });
+      if (history.length > 100) history.pop();
+      save();
+      renderHistory();
+    }
+  }
+  requestAnimationFrame(step);
+});
+
+renderLists();
+renderAll();
+renderHistory();
+</script>
+</body>
+</html>
